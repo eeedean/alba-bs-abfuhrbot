@@ -1,6 +1,6 @@
 services:
   abfuhrbot:
-    image: ghcr.io/eeedean/alba-bs-abfuhrbot:${IMAGE_TAG:-0.1.0}
+    image: "ghcr.io/eeedean/alba-bs-abfuhrbot:${IMAGE_TAG:-0.1.1}"
     container_name: abfuhrbot
     restart: unless-stopped
     env_file:

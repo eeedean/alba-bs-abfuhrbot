@@ -1,6 +1,6 @@
 [package]
 name = "alba-bs-abfuhrbot"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A Telegram bot for ALBA Braunschweig collection reminders"
 license = "MIT"

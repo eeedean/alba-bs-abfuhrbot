@@ -1,7 +1,7 @@
 { dockerTools, alba-bs-abfuhrbot }:
 dockerTools.buildLayeredImage {
   name = "ghcr.io/eeedean/alba-bs-abfuhrbot";
-  tag = "0.1.0";
+  tag = "0.1.1";
   contents = [ alba-bs-abfuhrbot ];
   config = {
     Cmd = [ "${alba-bs-abfuhrbot}/bin/alba-bs-abfuhrbot" ];

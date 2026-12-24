@@ -61,7 +61,7 @@ jobs:
         run: |
           version="${IMAGE_VERSION#v}"
           image="ghcr.io/eeedean/alba-bs-abfuhrbot"
-          docker tag "${image}:0.1.0" "${image}:${version}-${IMAGE_ARCHITECTURE}"
+          docker tag "${image}:0.1.1" "${image}:${version}-${IMAGE_ARCHITECTURE}"
           docker push "${image}:${version}-${IMAGE_ARCHITECTURE}"
 
   publish-manifest:
