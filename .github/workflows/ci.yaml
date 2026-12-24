@@ -1,0 +1,85 @@
+name: Nix checks and image publication
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check path:.
+
+  build-image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: checks
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix build path:.#container-image
+      - run: docker load < result
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the architecture-specific image
+        env:
+          IMAGE_VERSION: ${{ github.ref_name }}
+          IMAGE_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          version="${IMAGE_VERSION#v}"
+          image="ghcr.io/eeedean/alba-bs-abfuhrbot"
+          docker tag "${image}:0.1.0" "${image}:${version}-${IMAGE_ARCHITECTURE}"
+          docker push "${image}:${version}-${IMAGE_ARCHITECTURE}"
+
+  publish-manifest:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish version and latest manifests
+        env:
+          IMAGE_VERSION: ${{ github.ref_name }}
+        run: |
+          version="${IMAGE_VERSION#v}"
+          image="ghcr.io/eeedean/alba-bs-abfuhrbot"
+          docker manifest create "${image}:${version}" \
+            "${image}:${version}-amd64" \
+            "${image}:${version}-arm64"
+          docker manifest push "${image}:${version}"
+          docker manifest create "${image}:latest" \
+            "${image}:${version}-amd64" \
+            "${image}:${version}-arm64"
+          docker manifest push "${image}:latest"

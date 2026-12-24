@@ -1,0 +1,12 @@
+services:
+  abfuhrbot:
+    image: ghcr.io/eeedean/alba-bs-abfuhrbot:${IMAGE_TAG:-0.1.0}
+    container_name: abfuhrbot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - abfuhrbot-state:/var/lib/abfuhrbot
+
+volumes:
+  abfuhrbot-state:
