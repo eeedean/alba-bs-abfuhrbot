@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, Days, NaiveDate};
 
 use crate::calendar::{Collection, WasteFraction};
 
@@ -102,6 +102,47 @@ pub fn render_reminder(collections: &[Collection], tomorrow: NaiveDate) -> Strin
     )
 }
 
+pub fn render_weekly_reminder(collections: &[Collection], first_day: NaiveDate) -> Option<String> {
+    let last_day = first_day.checked_add_days(Days::new(6))?;
+    let weekday_names = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+    let mut entries = Vec::new();
+
+    for offset in 0..7 {
+        let Some(date) = first_day.checked_add_days(Days::new(offset)) else {
+            break;
+        };
+        let fractions = WasteFraction::ALL
+            .into_iter()
+            .filter(|fraction| {
+                collections
+                    .iter()
+                    .any(|collection| collection.fraction == *fraction && collection.date == date)
+            })
+            .map(WasteFraction::german_name)
+            .collect::<Vec<_>>();
+
+        if !fractions.is_empty() {
+            entries.push(format!(
+                "{}, {}: {}",
+                weekday_names[date.weekday().num_days_from_monday() as usize],
+                date.format("%d.%m."),
+                fractions.join(", ")
+            ));
+        }
+    }
+
+    if entries.is_empty() {
+        return None;
+    }
+
+    Some(format!(
+        "Abholungen nächste Woche ({}–{}):\n{}",
+        first_day.format("%d.%m.%Y"),
+        last_day.format("%d.%m.%Y"),
+        entries.join("\n")
+    ))
+}
+
 fn normalize_fraction_name(value: &str) -> Option<WasteFraction> {
     match value.to_lowercase().as_str() {
         "wertstoff" | "lvp" => Some(WasteFraction::Wertstoff),
@@ -120,7 +161,9 @@ mod tests {
 
     use crate::calendar::{Collection, WasteFraction};
 
-    use super::{Command, parse_command, parse_command_for_bot, render_upcoming};
+    use super::{
+        Command, parse_command, parse_command_for_bot, render_upcoming, render_weekly_reminder,
+    };
 
     #[test]
     fn parses_all_and_fraction_specific_commands() {
@@ -169,5 +212,46 @@ mod tests {
 
         assert!(reply.contains("Wertstoff: 21.01.2027"));
         assert!(reply.contains("Papier: 22.01.2027"));
+    }
+
+    #[test]
+    fn renders_the_next_week_grouped_by_collection_day() {
+        let first_day = NaiveDate::from_ymd_opt(2027, 1, 25).expect("valid test date");
+        let collections = [
+            Collection {
+                date: first_day,
+                fraction: WasteFraction::Restmuell,
+            },
+            Collection {
+                date: first_day,
+                fraction: WasteFraction::Biomuell,
+            },
+            Collection {
+                date: NaiveDate::from_ymd_opt(2027, 1, 28).expect("valid test date"),
+                fraction: WasteFraction::Papier,
+            },
+            Collection {
+                date: NaiveDate::from_ymd_opt(2027, 2, 1).expect("outside next week"),
+                fraction: WasteFraction::Wertstoff,
+            },
+        ];
+
+        let message = render_weekly_reminder(&collections, first_day).expect("weekly collections");
+
+        assert!(message.contains("Abholungen nächste Woche (25.01.2027–31.01.2027)"));
+        assert!(message.contains("Mo, 25.01.: Restmüll, Biomüll"));
+        assert!(message.contains("Do, 28.01.: Papier"));
+        assert!(!message.contains("01.02."));
+    }
+
+    #[test]
+    fn does_not_render_a_weekly_reminder_without_collections() {
+        let first_day = NaiveDate::from_ymd_opt(2027, 1, 25).expect("valid test date");
+        let collections = [Collection {
+            date: NaiveDate::from_ymd_opt(2027, 2, 1).expect("outside next week"),
+            fraction: WasteFraction::Wertstoff,
+        }];
+
+        assert_eq!(render_weekly_reminder(&collections, first_day), None);
     }
 }

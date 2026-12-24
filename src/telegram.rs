@@ -10,9 +10,14 @@ use tokio::time::Instant;
 
 use crate::alba::{AlbaCalendarClient, AlbaError};
 use crate::calendar::{Collection, next_collection_per_fraction};
-use crate::command::{Command, parse_command_for_bot, render_command, render_reminder};
+use crate::command::{
+    Command, parse_command_for_bot, render_command, render_reminder, render_weekly_reminder,
+};
 use crate::config::Config;
-use crate::reminder::{ReminderKey, due_reminder, scheduled_reminder};
+use crate::reminder::{
+    ReminderKey, ReminderKind, due_reminder, next_week_monday, scheduled_reminder,
+    scheduled_weekly_reminder,
+};
 use crate::state::StateStore;
 
 const CALENDAR_CACHE_AGE: chrono::Duration = chrono::Duration::hours(6);
@@ -208,14 +213,32 @@ async fn run_scheduler(context: Arc<BotContext>) {
             .processed_reminders
             .clone();
         processed.extend(processed_in_memory.iter().copied());
-        let Some(key) = scheduled_reminder(local_now, &context.config.reminder_times, &processed)
-        else {
-            continue;
-        };
-        if retry_after
-            .get(&key)
-            .is_some_and(|retry_at| *retry_at > Instant::now())
+        let mut due_keys = Vec::new();
+        if let Some(key) = scheduled_reminder(local_now, &context.config.reminder_times, &processed)
         {
+            due_keys.push(key);
+        }
+        if let Some(key) = scheduled_weekly_reminder(
+            local_now,
+            context.config.weekly_reminder_day,
+            context.config.weekly_reminder_time,
+            &processed,
+        ) {
+            due_keys.push(key);
+        }
+        if due_keys.is_empty() {
+            continue;
+        }
+
+        let due_keys: Vec<_> = due_keys
+            .into_iter()
+            .filter(|key| {
+                !retry_after
+                    .get(key)
+                    .is_some_and(|retry_at| *retry_at > Instant::now())
+            })
+            .collect();
+        if due_keys.is_empty() {
             continue;
         }
 
@@ -223,47 +246,90 @@ async fn run_scheduler(context: Arc<BotContext>) {
             Ok(collections) => collections,
             Err(error) => {
                 context.report_calendar_failure(&error).await;
-                retry_after.insert(key, Instant::now() + Duration::from_secs(60));
+                for key in due_keys {
+                    retry_after.insert(key, Instant::now() + Duration::from_secs(60));
+                }
                 continue;
             }
         };
-        let tomorrow = key.local_date.succ_opt().expect("valid local date");
-        let has_tomorrow_collection = collections
-            .iter()
-            .any(|collection| collection.date == tomorrow);
 
-        if !has_tomorrow_collection {
-            if context.state.lock().await.mark_processed(key).is_err() {
-                tracing::error!("Could not persist reminder idempotency state");
-            }
-            processed_in_memory.insert(key);
-            retry_after.remove(&key);
-            continue;
-        }
+        for key in due_keys {
+            let message = match key.kind {
+                ReminderKind::Daily => {
+                    let tomorrow = key.local_date.succ_opt().expect("valid local date");
+                    let has_tomorrow_collection = collections
+                        .iter()
+                        .any(|collection| collection.date == tomorrow);
 
-        if due_reminder(local_now, &context.config.reminder_times, true, &processed).is_none() {
-            continue;
-        }
+                    if !has_tomorrow_collection {
+                        mark_reminder_processed(
+                            &context,
+                            key,
+                            &mut processed_in_memory,
+                            &mut retry_after,
+                        )
+                        .await;
+                        continue;
+                    }
 
-        let message = render_reminder(&collections, tomorrow);
-        match context
-            .bot
-            .send_message(ChatId(context.config.telegram_group_chat_id), message)
-            .await
-        {
-            Ok(_) => {
-                if context.state.lock().await.mark_processed(key).is_err() {
-                    tracing::error!("Could not persist reminder idempotency state after delivery");
+                    if due_reminder(local_now, &context.config.reminder_times, true, &processed)
+                        .is_none()
+                    {
+                        continue;
+                    }
+
+                    render_reminder(&collections, tomorrow)
                 }
-                processed_in_memory.insert(key);
-                retry_after.remove(&key);
-            }
-            Err(_) => {
-                tracing::error!("Could not send a collection reminder to the configured group");
-                retry_after.insert(key, Instant::now() + Duration::from_secs(60));
+                ReminderKind::WeeklyPreview => {
+                    let first_day = next_week_monday(key.local_date).expect("valid next week date");
+                    let Some(message) = render_weekly_reminder(&collections, first_day) else {
+                        mark_reminder_processed(
+                            &context,
+                            key,
+                            &mut processed_in_memory,
+                            &mut retry_after,
+                        )
+                        .await;
+                        continue;
+                    };
+                    message
+                }
+            };
+
+            match context
+                .bot
+                .send_message(ChatId(context.config.telegram_group_chat_id), message)
+                .await
+            {
+                Ok(_) => {
+                    mark_reminder_processed(
+                        &context,
+                        key,
+                        &mut processed_in_memory,
+                        &mut retry_after,
+                    )
+                    .await;
+                }
+                Err(_) => {
+                    tracing::error!("Could not send a collection reminder to the configured group");
+                    retry_after.insert(key, Instant::now() + Duration::from_secs(60));
+                }
             }
         }
     }
+}
+
+async fn mark_reminder_processed(
+    context: &BotContext,
+    key: ReminderKey,
+    processed_in_memory: &mut BTreeSet<ReminderKey>,
+    retry_after: &mut BTreeMap<ReminderKey, Instant>,
+) {
+    if context.state.lock().await.mark_processed(key).is_err() {
+        tracing::error!("Could not persist reminder idempotency state");
+    }
+    processed_in_memory.insert(key);
+    retry_after.remove(&key);
 }
 
 pub fn is_allowed_group_chat(incoming_chat_id: i64, configured_group_chat_id: i64) -> bool {

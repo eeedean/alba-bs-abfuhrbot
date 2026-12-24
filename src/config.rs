@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use chrono::NaiveTime;
+use chrono::{NaiveTime, Weekday};
 use chrono_tz::Tz;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub struct Config {
     pub alba_street: String,
     pub alba_house_number: String,
     pub reminder_times: Vec<NaiveTime>,
+    pub weekly_reminder_day: Weekday,
+    pub weekly_reminder_time: NaiveTime,
     pub time_zone: Tz,
     pub state_path: PathBuf,
 }
@@ -93,6 +95,34 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<Config, Vec<Con
         Some(value) => parse_reminder_times(value, &mut errors),
     };
 
+    let weekly_reminder_day = match values.get("WEEKLY_REMINDER_DAY") {
+        None => Some(Weekday::Sun),
+        Some(value) => match parse_weekday(value) {
+            Some(day) => Some(day),
+            None => {
+                errors.push(ConfigError::new(
+                    "WEEKLY_REMINDER_DAY",
+                    "must be a weekday name from MONDAY through SUNDAY",
+                ));
+                None
+            }
+        },
+    };
+
+    let weekly_reminder_time = match values.get("WEEKLY_REMINDER_TIME") {
+        None => Some(time("17:00")),
+        Some(value) => match NaiveTime::parse_from_str(value.trim(), "%H:%M") {
+            Ok(time) => Some(time),
+            Err(_) => {
+                errors.push(ConfigError::new(
+                    "WEEKLY_REMINDER_TIME",
+                    "must be a time in HH:MM format",
+                ));
+                None
+            }
+        },
+    };
+
     let time_zone = match values.get("TIME_ZONE") {
         None => Some(chrono_tz::Europe::Berlin),
         Some(value) => match value.parse::<Tz>() {
@@ -122,6 +152,8 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<Config, Vec<Con
         alba_street: alba_street.expect("validated above"),
         alba_house_number: alba_house_number.expect("validated above"),
         reminder_times: reminder_times.expect("validated above"),
+        weekly_reminder_day: weekly_reminder_day.expect("validated above"),
+        weekly_reminder_time: weekly_reminder_time.expect("validated above"),
         time_zone: time_zone.expect("validated above"),
         state_path,
     })
@@ -173,11 +205,26 @@ fn time(value: &str) -> NaiveTime {
     NaiveTime::parse_from_str(value, "%H:%M").expect("valid built-in reminder time")
 }
 
+fn parse_weekday(value: &str) -> Option<Weekday> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "MONDAY" => Some(Weekday::Mon),
+        "TUESDAY" => Some(Weekday::Tue),
+        "WEDNESDAY" => Some(Weekday::Wed),
+        "THURSDAY" => Some(Weekday::Thu),
+        "FRIDAY" => Some(Weekday::Fri),
+        "SATURDAY" => Some(Weekday::Sat),
+        "SUNDAY" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::parse_config;
+    use chrono::Weekday;
+
+    use super::{parse_config, time};
 
     #[test]
     fn reports_every_missing_required_value_at_once() {
@@ -219,7 +266,31 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["17:00:00", "22:00:00"]
         );
+        assert_eq!(config.weekly_reminder_day, Weekday::Sun);
+        assert_eq!(config.weekly_reminder_time.to_string(), "17:00:00");
         assert_eq!(config.time_zone.name(), "Europe/Berlin");
+    }
+
+    #[test]
+    fn parses_weekly_reminder_schedule_independently() {
+        let values = BTreeMap::from([
+            (
+                "TELEGRAM_BOT_TOKEN".to_owned(),
+                "123456:bot_token".to_owned(),
+            ),
+            ("TELEGRAM_GROUP_CHAT_ID".to_owned(), "-100123".to_owned()),
+            ("ALBA_STREET".to_owned(), "Example Street".to_owned()),
+            ("ALBA_HOUSE_NUMBER".to_owned(), "1".to_owned()),
+            ("REMINDER_TIMES".to_owned(), "18:00".to_owned()),
+            ("WEEKLY_REMINDER_DAY".to_owned(), "thursday".to_owned()),
+            ("WEEKLY_REMINDER_TIME".to_owned(), "08:45".to_owned()),
+        ]);
+
+        let config = parse_config(&values).expect("valid configuration");
+
+        assert_eq!(config.reminder_times, [time("18:00")]);
+        assert_eq!(config.weekly_reminder_day, Weekday::Thu);
+        assert_eq!(config.weekly_reminder_time, time("08:45"));
     }
 
     #[test]
@@ -236,6 +307,8 @@ mod tests {
             ("ALBA_STREET".to_owned(), "Example Street".to_owned()),
             ("ALBA_HOUSE_NUMBER".to_owned(), "1".to_owned()),
             ("REMINDER_TIMES".to_owned(), "17:00,late".to_owned()),
+            ("WEEKLY_REMINDER_DAY".to_owned(), "FUNDAY".to_owned()),
+            ("WEEKLY_REMINDER_TIME".to_owned(), "25:00".to_owned()),
             ("TIME_ZONE".to_owned(), "Mars/Phobos".to_owned()),
         ]);
 
@@ -246,7 +319,13 @@ mod tests {
 
         assert_eq!(
             variables,
-            ["REMINDER_TIMES", "TELEGRAM_GROUP_CHAT_ID", "TIME_ZONE",]
+            [
+                "REMINDER_TIMES",
+                "TELEGRAM_GROUP_CHAT_ID",
+                "TIME_ZONE",
+                "WEEKLY_REMINDER_DAY",
+                "WEEKLY_REMINDER_TIME",
+            ]
         );
     }
 

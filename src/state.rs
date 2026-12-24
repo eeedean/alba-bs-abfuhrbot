@@ -87,7 +87,7 @@ impl StateStore {
 mod tests {
     use chrono::{NaiveDate, NaiveTime};
 
-    use crate::reminder::ReminderKey;
+    use crate::reminder::{ReminderKey, ReminderKind};
 
     use super::StateStore;
 
@@ -98,6 +98,7 @@ mod tests {
         let key = ReminderKey {
             local_date: NaiveDate::from_ymd_opt(2027, 1, 20).expect("valid test date"),
             scheduled_time: NaiveTime::from_hms_opt(17, 0, 0).expect("valid test time"),
+            kind: ReminderKind::Daily,
         };
 
         StateStore::open(&path)
@@ -107,5 +108,14 @@ mod tests {
         let reopened = StateStore::open(path).expect("reopen persisted state");
 
         assert!(reopened.state().processed_reminders.contains(&key));
+    }
+
+    #[test]
+    fn old_reminder_keys_without_a_kind_default_to_daily() {
+        let key: ReminderKey =
+            serde_json::from_str(r#"{"local_date":"2027-01-20","scheduled_time":"17:00:00"}"#)
+                .expect("old reminder key remains readable");
+
+        assert_eq!(key.kind, ReminderKind::Daily);
     }
 }

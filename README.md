@@ -14,7 +14,7 @@ Replies and reminders are in German. The bot responds only in the configured gro
 
 The bot uses ALBA Braunschweig's address lookup to download its annual iCalendar (ICS) export. ALBA does not provide a permanent subscription feed. The bot refreshes the calendar before reminders and reports retrieval or parsing failures instead of treating them as an empty calendar.
 
-By default, it sends a reminder at 17:00 and 22:00 `Europe/Berlin` time when at least one bin is collected the next day. Both the times and time zone are configurable. Reminder state is stored persistently to avoid duplicates after restarts.
+By default, it sends a reminder at 17:00 and 22:00 `Europe/Berlin` time when at least one bin is collected the next day. By default, it also sends a preview on Sundays at 17:00 for collections from Monday through Sunday of the upcoming week, if there are any. The weekly preview's day and time are configured independently from the daily reminders. A Monday collection can therefore appear in both the weekly preview and the regular next-day reminder. Reminder state is stored persistently to avoid duplicates after restarts.
 
 ## Setup and configuration
 
@@ -24,7 +24,7 @@ By default, it sends a reminder at 17:00 and 22:00 `Europe/Berlin` time when at 
 
 The real `.env` contains secrets and the home address. Keep the deployment directory outside the source checkout; never commit `.env` or include it in a container image. The Compose service publishes no ports and uses outbound HTTPS with Telegram long polling.
 
-Optional settings are `REMINDER_TIMES` (default `17:00,22:00`), `TIME_ZONE` (default `Europe/Berlin`), `STATE_PATH` (set by the Compose example), and `IMAGE_TAG` (default `0.1.0`). Missing or invalid settings are all reported before the service exits. See `.env.example` for the complete configuration.
+Optional settings are `REMINDER_TIMES` (default `17:00,22:00`), `WEEKLY_REMINDER_DAY` (default `SUNDAY`; accepts `MONDAY` through `SUNDAY`), `WEEKLY_REMINDER_TIME` (default `17:00`, in `HH:MM` format), `TIME_ZONE` (default `Europe/Berlin`), `STATE_PATH` (set by the Compose example), and `IMAGE_TAG` (default `0.1.0`). The weekly preview settings are independent from `REMINDER_TIMES`. Missing or invalid settings are all reported before the service exits. See `.env.example` for the complete configuration.
 
 ## Development
 
