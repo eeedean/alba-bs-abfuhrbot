@@ -52,7 +52,12 @@
 
       checks = forAllSystems (system: {
         package = self.packages.${system}.alba-bs-abfuhrbot;
-        formatting = self.formatter.${system}.check self;
+        formatting = self.formatter.${system}.check (
+          lib.cleanSourceWith {
+            src = self;
+            filter = path: _type: builtins.baseNameOf path != ".git";
+          }
+        );
       });
 
       devShells = forAllSystems (
