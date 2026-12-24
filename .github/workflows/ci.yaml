@@ -19,6 +19,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: cachix/install-nix-action@v31
       - run: nix flake check path:.
 
@@ -38,6 +40,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
       - uses: cachix/install-nix-action@v31
       - run: nix build path:.#container-image
       - run: docker load < result
